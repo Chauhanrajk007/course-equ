@@ -449,10 +449,45 @@ def transcribe_pdf(data: bytes, filename: str, batch: str,
     return out
 
 
+def _fix_ocr_code(code: str, rname: str, batch: str, program: str | None) -> str:
+    """Correct 1-2 char OCR typos in a course code when the title names another PRC course."""
+    rname = (rname or '').strip()
+    if not code or not rname:
+        return code
+    prc_db = prc.courses(batch, program)
+    if not prc_db:
+        return code
+    from difflib import SequenceMatcher
+    from .mapping import name_sim, tokens
+    cur = prc.course(batch, code, program)
+    cur_name = (cur.get('name') or '') if cur else ''
+    if cur and ('/' in cur_name or (tokens(rname) and tokens(rname) <= tokens(cur_name))):
+        return code
+    cur_sim = name_sim(rname, cur_name) if cur else 0.0
+    if cur_sim >= 0.85:
+        return code
+    best_code, best_sim = None, cur_sim
+    for rec in prc_db.values():
+        cand = rec.get('code') or ''
+        if not cand or cand == code or abs(len(cand) - len(code)) > 1:
+            continue
+        if len(cand) == len(code):
+            diffs = sum(1 for a, b in zip(code, cand) if a != b)
+            if diffs > 2:
+                continue
+        elif SequenceMatcher(None, code, cand).ratio() < 0.75:
+            continue
+        sim = name_sim(rname, rec.get('name') or '')
+        if sim >= 0.85 and sim > best_sim + 0.15:
+            best_sim = sim
+            best_code = cand
+    return best_code or code
+
+
 def _normalise(parsed: dict, batch: str, program: str | None = None) -> dict:
     ident_raw = parsed.get('identity') or {}
     notes = []
-    records, seen = [], set()
+    records, by_code = [], {}
 
     for r in (parsed.get('rows') or []):
         if not isinstance(r, dict):
@@ -463,15 +498,24 @@ def _normalise(parsed: dict, batch: str, program: str | None = None) -> dict:
                 notes.append('Ignored an unreadable course code: %r'
                              % str(r.get('code'))[:24])
             continue
-        if code in seen:
-            continue
-        seen.add(code)
-        rec = prc.course(batch, code, program)
-        cr = r.get('credits')
-        cr = int(cr) if isinstance(cr, (int, float)) else None
+        code = _fix_ocr_code(code, r.get('name') or '', batch, program)
         grade = str(r.get('grade') or '').strip() or None
         sem = r.get('semester')
         sem = int(sem) if isinstance(sem, (int, float)) and 1 <= sem <= 8 else None
+        if code in by_code:
+            prev = by_code[code]
+            p_gr = prev.get('grade')
+            if grade and (not p_gr or (not prc.is_passed(p_gr) and prc.is_passed(grade))):
+                prev['grade'] = grade
+                if sem is not None:
+                    prev['semester'] = sem
+                for k in ('month_year', 'term'):
+                    if r.get(k):
+                        prev[k] = str(r[k]).strip()
+            continue
+        rec = prc.course(batch, code, program)
+        cr = r.get('credits')
+        cr = int(cr) if isinstance(cr, (int, float)) else None
         if sem is None and ident_raw.get('semester'):
             s = ident_raw['semester']
             s = str(s).strip().rstrip('.').upper()
@@ -481,7 +525,7 @@ def _normalise(parsed: dict, batch: str, program: str | None = None) -> dict:
             sem = prc.semester_of(batch, code, program)
         if cr is None and rec:
             cr = rec.get('C')
-        records.append({
+        row_out = {
             'code': code,
             'name': str(r.get('name') or '').strip()
                     or (rec or {}).get('name') or '',
@@ -492,7 +536,9 @@ def _normalise(parsed: dict, batch: str, program: str | None = None) -> dict:
             'in_prc': bool(rec),
             'prc_basket': (rec or {}).get('basket'),
             'transcribed': True,
-        })
+        }
+        by_code[code] = row_out
+        records.append(row_out)
 
     unknown = [r['code'] for r in records if not r['in_prc']]
     if unknown:

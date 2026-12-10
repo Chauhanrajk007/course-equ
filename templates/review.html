@@ -4,7 +4,7 @@
 {% macro pct(v) %}{{ (v * 100) | round | int }}%{% endmacro %}
 
 {% block content %}
-<form method="post" action="{{ url_for('override', cid=c.id) }}">
+<form id="reviewForm" method="post" action="{{ url_for('override', cid=c.id) }}">
 <section class="hero compact">
   <div>
     <h1>Review the mapping</h1>
@@ -14,6 +14,7 @@
     </p>
   </div>
   <div class="hero-actions">
+    <span id="saveStatus" class="muted" style="font-size:0.85em; margin-right:8px;"></span>
     <a class="btn ghost" href="{{ url_for('download', cid=c.id) }}">Download PDF</a>
     <a class="btn ghost" href="{{ url_for('as_json', cid=c.id) }}">Export JSON</a>
     <button class="primary" type="submit">Apply changes</button>
@@ -75,9 +76,13 @@
     {% for row in g.rows %}
       {% set n = row.new %}{% set o = row.old %}
       <tr class="{{ 'gap' if not o else '' }}">
+        {% if n %}
         <td><b>{{ n.code }}</b> {{ n.name }}</td>
         <td class="num">{{ n.C }}</td>
         <td>{{ n.basket }}</td>
+        {% else %}
+        <td colspan="3" class="muted">No New PRC slot (earned credit in old PRC)</td>
+        {% endif %}
         {% if o %}
         <td><b>{{ o.code }}</b> {{ o.name }}</td>
         <td class="num">{{ o.C }}</td>
@@ -85,19 +90,36 @@
         <td>{{ o.grade or '' }}</td>
         <td class="basis">{{ row.method }}</td>
         <td>
-          <select name="map__{{ o.code }}">
+          <select name="map__{{ o.code }}" data-locked="{{ '1' if o.code in c.lock else '0' }}">
             <option value="">-- exempt --</option>
+            <option value="__AUTO__">-- auto --</option>
             {% for opt in options %}
+              {% if opt.uid not in used_uids or opt.uid in row.new_codes %}
               <option value="{{ opt.uid }}"
                 {% for pc in row.new_codes %}{% if pc == opt.uid %}selected{% endif %}{% endfor %}>
                 {{ opt.code }} &middot; {{ opt.name[:34] }} ({{ opt.C }}cr, {{ opt.basket }})
               </option>
+              {% endif %}
             {% endfor %}
           </select>
         </td>
         {% else %}
-        <td colspan="6" class="muted">No equivalent in the {{ c.old_batch }} PRC
+        <td colspan="5" class="muted">No equivalent in the {{ c.old_batch }} PRC
           &mdash; the student must take this course.</td>
+        <td>
+          <select name="map_new__{{ n.uid }}" data-locked="0">
+            <option value="" selected>-- map old course --</option>
+            {% for it in r.table3 %}
+              <option value="{{ it.old.code }}">{{ it.old.code }} &middot; {{ it.old.name[:28] }} ({{ it.credits }}cr)</option>
+            {% endfor %}
+            {% for it in r.table2 %}
+              <option value="{{ it.course.code }}">{{ it.course.code }} &middot; {{ it.course.name[:28] }} ({{ it.credits }}cr, {{ it.course.grade }})</option>
+            {% endfor %}
+            {% for it in r.table5 %}
+              <option value="{{ it.course.code }}">{{ it.course.code }} &middot; {{ it.course.name[:28] }} ({{ it.credits }}cr, {{ it.course.grade }})</option>
+            {% endfor %}
+          </select>
+        </td>
         {% endif %}
       </tr>
     {% endfor %}
@@ -112,14 +134,41 @@
     {% if r.table2 %}<ul class="plain">
       {% for it in r.table2 %}<li><b>{{ it.course.code }}</b> {{ it.course.name }}
         <span class="bad">{{ it.course.grade }}</span>
-        <span class="muted">{{ it.credits }} cr</span></li>{% endfor %}
+        <span class="muted">{{ it.credits }} cr</span>
+        <select name="map__{{ it.course.code }}" data-locked="{{ '1' if it.course.code in c.lock else '0' }}" style="margin-top:4px; max-width:100%;">
+          <option value="__AUTO__" selected>-- auto (re-attempt) --</option>
+          <option value="">-- exempt / remove --</option>
+          {% for opt in options %}
+            {% if opt.uid not in used_uids %}
+            <option value="{{ opt.uid }}">
+              {{ opt.code }} &middot; {{ opt.name[:34] }} ({{ opt.C }}cr, {{ opt.basket }})
+            </option>
+            {% endif %}
+          {% endfor %}
+        </select>
+      </li>{% endfor %}
     </ul>{% else %}<p class="muted">None.</p>{% endif %}
   </div>
   <div class="card">
     <h2>Table III &mdash; exemptions <span class="pill">{{ r.table3_total }} cr</span></h2>
     {% if r.table3 %}<ul class="plain">
       {% for it in r.table3 %}<li><b>{{ it.old.code }}</b> {{ it.old.name }}
-        <span class="muted">{{ it.credits }} cr &middot; sem {{ it.old.semester }}</span></li>{% endfor %}
+        <span class="muted">{{ it.credits }} cr &middot; sem {{ it.old.semester }}</span>
+        {% if it.new %}
+        <div class="basis" style="margin-top:2px;">&rarr; Exempts <b>{{ it.new.code }}</b> {{ it.new.name }} ({{ it.new.C }} cr, Sem {{ it.new_sem }}, {{ it.new_basket }})</div>
+        {% endif %}
+        <select name="map__{{ it.old.code }}" data-locked="{{ '1' if it.old.code in c.lock else '0' }}" style="margin-top:4px; max-width:100%;">
+          <option value="" selected>-- exempt --</option>
+          <option value="__AUTO__">-- auto --</option>
+          {% for opt in options %}
+            {% if opt.uid not in used_uids %}
+            <option value="{{ opt.uid }}">
+              {{ opt.code }} &middot; {{ opt.name[:34] }} ({{ opt.C }}cr, {{ opt.basket }})
+            </option>
+            {% endif %}
+          {% endfor %}
+        </select>
+      </li>{% endfor %}
     </ul>{% else %}<p class="muted">None.</p>{% endif %}
   </div>
   <div class="card">
@@ -133,7 +182,20 @@
   <div class="card">
     <h2>Table V &mdash; remove from transcript <span class="pill">{{ r.table5_total }} cr</span></h2>
     {% if r.table5 %}<ul class="plain">
-      {% for it in r.table5 %}<li><b>{{ it.course.code }}</b> {{ it.course.name }}</li>{% endfor %}
+      {% for it in r.table5 %}<li><b>{{ it.course.code }}</b> {{ it.course.name }}
+        <span class="bad">{{ it.course.grade }}</span>
+        <span class="muted">{{ it.credits }} cr</span>
+        <select name="map__{{ it.course.code }}" data-locked="{{ '1' if it.course.code in c.lock else '0' }}" style="margin-top:4px; max-width:100%;">
+          <option value="__AUTO__" selected>-- remove from transcript --</option>
+          {% for opt in options %}
+            {% if opt.uid not in used_uids %}
+            <option value="{{ opt.uid }}">
+              {{ opt.code }} &middot; {{ opt.name[:34] }} ({{ opt.C }}cr, {{ opt.basket }})
+            </option>
+            {% endif %}
+          {% endfor %}
+        </select>
+      </li>{% endfor %}
     </ul>{% else %}<p class="muted">None &mdash; every failed course is already in Table II.</p>{% endif %}
   </div>
 </div>
@@ -188,6 +250,45 @@
 </div>
 {% endif %}
 
+{% if r.future_start and r.future_start <= 8 %}
+<div class="card">
+  <h2>Future semesters in {{ c.new_batch }} (Sem {{ r.future_start }}&ndash;8)</h2>
+  {% if r.future_completed %}
+  <p class="ok"><b>Already completed in {{ c.old_batch }} &mdash; removed (do not attend):</b>
+    <span class="pill">{{ r.future_completed_total }} cr</span></p>
+  <table class="grid">
+    <thead><tr><th>Course</th><th>Cr</th><th>Basket</th><th>New Sem</th>
+      <th>Already completed as</th></tr></thead>
+    <tbody>
+      {% for f in r.future_completed %}
+      <tr><td><b>{{ f.code }}</b> {{ f.name }}</td><td class="num">{{ f.C }}</td>
+        <td>{{ f.basket }}</td><td>{{ f.sem }}</td>
+        <td class="basis"><b>{{ f.old_code }}</b> (Sem {{ f.old_sem or '?' }}{% if f.grade %}, {{ f.grade }}{% endif %})</td></tr>
+      {% endfor %}
+    </tbody>
+  </table>
+  {% else %}
+  <p class="muted">No future-semester courses were already completed in {{ c.old_batch }}.</p>
+  {% endif %}
+
+  <h3 style="margin-top:16px;">Remaining future courses to attend
+    <span class="pill">{{ r.future_to_attend_total }} cr</span></h3>
+  {% if r.future_to_attend %}
+  <table class="grid">
+    <thead><tr><th>Course</th><th>Cr</th><th>Basket</th><th>Sem</th></tr></thead>
+    <tbody>
+      {% for f in r.future_to_attend %}
+      <tr><td><b>{{ f.code }}</b> {{ f.name }}</td><td class="num">{{ f.C }}</td>
+        <td>{{ f.basket }}</td><td>{{ f.sem }}</td></tr>
+      {% endfor %}
+    </tbody>
+  </table>
+  {% else %}
+  <p class="muted">None remaining.</p>
+  {% endif %}
+</div>
+{% endif %}
+
 <div class="card">
   <h2>Summary</h2>
   <table class="grid">
@@ -208,4 +309,69 @@
     {%- endif %}</p>
 </div>
 </form>
+
+<script>
+(function () {
+  const main = document.querySelector('main');
+  if (!main) return;
+  let controller = null;
+
+  function buildOverrideData(form) {
+    const fd = new FormData();
+    form.querySelectorAll('select').forEach(function (s) {
+      if (!s.name) return;
+      if (s.name.startsWith('map__')) {
+        if (s.dataset.locked === '1' && s.value !== '__AUTO__') {
+          fd.append(s.name, s.value);
+        }
+      } else if (s.name.startsWith('map_new__') && s.value) {
+        fd.append(s.name, s.value);
+      }
+    });
+    return fd;
+  }
+
+  main.addEventListener('change', async function (ev) {
+    const sel = ev.target;
+    if (!sel || sel.tagName !== 'SELECT' || !sel.name ||
+        (!sel.name.startsWith('map__') && !sel.name.startsWith('map_new__'))) {
+      return;
+    }
+    if (sel.name.startsWith('map__')) {
+      sel.dataset.locked = (sel.value === '__AUTO__') ? '0' : '1';
+    }
+    const form = document.getElementById('reviewForm');
+    if (!form) return;
+
+    const status = document.getElementById('saveStatus');
+    if (status) status.textContent = 'Updating...';
+
+    if (controller) controller.abort();
+    controller = new AbortController();
+
+    const scrollY = window.scrollY;
+    try {
+      const resp = await fetch(form.action, {
+        method: 'POST',
+        body: buildOverrideData(form),
+        headers: { 'X-Requested-With': 'fetch' },
+        signal: controller.signal
+      });
+      if (!resp.ok) throw new Error('HTTP ' + resp.status);
+      const html = await resp.text();
+      const doc = new DOMParser().parseFromString(html, 'text/html');
+      const nextForm = doc.getElementById('reviewForm');
+      if (nextForm) {
+        form.replaceWith(nextForm);
+        window.scrollTo(0, scrollY);
+        const nextStatus = document.getElementById('saveStatus');
+        if (nextStatus) nextStatus.textContent = 'Updated';
+      }
+    } catch (err) {
+      if (err.name === 'AbortError') return;
+      if (status) status.textContent = 'Update failed';
+    }
+  });
+})();
+</script>
 {% endblock %}

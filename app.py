@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import io
+import json
 import os
 import secrets
 import time
@@ -133,11 +134,14 @@ def _case(cid: str) -> dict:
 
 
 def _recompute(c: dict) -> dict:
+    rs = (c.get('student') or {}).get('readmit_sem')
+    readmit_sem = int(rs) if str(rs or '').isdigit() else None
     c['result'] = build_mapping(
         c['old_batch'], c['new_batch'], c['courses'],
         last_completed_sem=c.get('last_sem') or None,
         lock=c.get('lock'), use_llm=c.get('use_llm', False),
-        program=c.get('program'))
+        program=c.get('program'),
+        readmit_sem=readmit_sem)
     return c['result']
 
 
@@ -176,7 +180,9 @@ def _read_one(filename: str, raw: bytes, old: str, program: str | None = None):
     ext = os.path.splitext(filename)[1].lower()
     if ext in IMAGE_EXT:
         try:
-            return ocr.transcribe(raw, filename, old, program)
+            parsed = ocr.transcribe(raw, filename, old, program)
+            _fix_ocr_codes(parsed.get('records') or [], old, program)
+            return parsed
         except (ValueError, RuntimeError) as e:
             raise ValueError('%s: %s' % (filename, e))
     try:
@@ -187,12 +193,46 @@ def _read_one(filename: str, raw: bytes, old: str, program: str | None = None):
     # nothing. Fall back to reading the pages with the vision model.
     if ext == '.pdf' and not parsed.get('records'):
         try:
-            return ocr.transcribe_pdf(raw, filename, old, program)
+            parsed = ocr.transcribe_pdf(raw, filename, old, program)
+            _fix_ocr_codes(parsed.get('records') or [], old, program)
+            return parsed
         except (ValueError, RuntimeError) as e:
             raise ValueError(
                 '%s: this PDF has no readable text layer, so it was sent to the '
                 'vision model, which failed (%s)' % (filename, e))
     return parsed
+
+
+def _fix_ocr_codes(records: list[dict], batch: str, program: str | None) -> None:
+    """Correct 1-2 char OCR typos in course codes when the title clearly names another PRC course."""
+    from difflib import SequenceMatcher
+    from engine.mapping import name_sim
+    prc_db = prc.courses(batch, program)
+    if not prc_db:
+        return
+    for r in records:
+        code = prc.norm(r.get('code'))
+        rname = (r.get('name') or '').strip()
+        if not code or not rname:
+            continue
+        cur = prc.course(batch, code, program)
+        cur_sim = name_sim(rname, cur.get('name') or '') if cur else 0.0
+        if cur_sim >= 0.85:
+            continue
+        best_code, best_sim = None, cur_sim
+        for rec in prc_db.values():
+            cand = rec.get('code') or ''
+            if not cand or cand == code or len(cand) != len(code):
+                continue
+            diffs = sum(1 for a, b in zip(code, cand) if a != b)
+            if diffs > 2 and SequenceMatcher(None, code, cand).ratio() < 0.75:
+                continue
+            sim = name_sim(rname, rec.get('name') or '')
+            if sim >= 0.85 and sim > best_sim + 0.15:
+                best_sim = sim
+                best_code = cand
+        if best_code:
+            r['code'] = best_code
 
 
 def _merge(chunks: list[tuple[str, dict]]) -> tuple[list, dict, list]:
@@ -441,7 +481,7 @@ def upload():
                 old = roll_batch
                 notes.append('Admission batch auto-aligned to %s based on roll number %s.' % (old, roll_cand))
 
-    program = _pick_program(old, new, program or request.form.get('program'),
+    program = _pick_program(old, new, request.form.get('program'),
                             roll_cand)
 
     for r in records:
@@ -653,8 +693,9 @@ def _warnings(parsed, records, batch, program=None) -> list[str]:
                                             ', '.join(unknown[:8])))
     missing = [r['code'] for r in records if r.get('semester') is None]
     if missing:
-        w.append('%d course(s) had no recognisable semester and were shown in the '
-                 'first group: %s' % (len(missing), ', '.join(missing[:8])))
+        w.append('%d course(s) had no semester on the report card (you can set '
+                 'it on the Confirm step; otherwise the mapped New PRC semester '
+                 'is used): %s' % (len(missing), ', '.join(missing[:8])))
     nog = [r['code'] for r in records if not r.get('grade')]
     if nog:
         w.append('%d course(s) have no grade; they are treated as passed: %s'
@@ -666,9 +707,10 @@ def _warnings(parsed, records, batch, program=None) -> list[str]:
 def review(cid):
     c = _case(cid)
     r = c['result']
+    used_uids = {nc for p in r['pairs'] for nc in p['new_codes']}
     return render_template(
         'review.html', c=c, r=r, student=c['student'],
-        options=_new_courses(c), warnings=c['warnings'],
+        options=_new_courses(c), used_uids=used_uids, warnings=c['warnings'],
         llm=llm.status(),
         sems=sorted({x['sem'] for x in r['table1']}, key=lambda v: (v is None, v)))
 
@@ -676,17 +718,29 @@ def review(cid):
 @app.route('/review/<cid>/override', methods=['POST'])
 def override(cid):
     c = _case(cid)
-    for old_code in list(c['lock']):
-        if old_code not in request.form:
-            c['lock'].pop(old_code, None)
+    c['lock'] = {}
     for key, val in request.form.items():
         if key.startswith('map__'):
             old_code = prc.norm(key[5:])
             val = prc.norm(val)
-            if val:
-                c['lock'][old_code] = val
+            if val == '__AUTO__':
+                continue
+            c['lock'][old_code] = val if val else '__EXEMPT__'
+        elif key.startswith('map_new__') and val:
+            new_uid = prc.norm(key[9:])
+            old_code = prc.norm(val)
+            if old_code:
+                c['lock'][old_code] = new_uid
     _recompute(c)
     _save_case(cid, c)
+    if request.headers.get('X-Requested-With') == 'fetch':
+        r = c['result']
+        used_uids = {nc for p in r['pairs'] for nc in p['new_codes']}
+        return render_template(
+            'review.html', c=c, r=r, student=c['student'],
+            options=_new_courses(c), used_uids=used_uids, warnings=c['warnings'],
+            llm=llm.status(),
+            sems=sorted({x['sem'] for x in r['table1']}, key=lambda v: (v is None, v)))
     flash('Mapping updated.', 'ok')
     return redirect(url_for('review', cid=cid))
 

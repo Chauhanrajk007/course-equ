@@ -12,7 +12,7 @@ import sys
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 import docx
-from engine import prc
+from engine import ocr, prc
 from engine.transcript import parse_transcript
 
 OUT = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), 'demo_report_cards')
@@ -85,13 +85,14 @@ def main():
             if roll in ident or (name.split()[0] in ident and name.split()[-1] in ident):
                 sem_hint = v.get('identity', {}).get('semester')
                 for r in v.get('rows', []):
-                    code = r.get('code')
+                    code = prc.norm(r.get('code'))
                     if not code:
                         continue
+                    nm = r.get('name')
+                    code = ocr._fix_ocr_code(code, nm or '', old_b, prog_key)
                     sem = r.get('semester') or sem_hint
                     gr = r.get('grade')
                     cr = r.get('credits')
-                    nm = r.get('name')
 
                     # Enrich from official PRC grid
                     prc_course = prc.courses(old_b, prog_key).get(code)
@@ -102,6 +103,8 @@ def main():
                             cr = prc_course.get('C')
                         if not sem:
                             sem = prc_course.get('sem')
+                    if not sem and code in ('CSE3082', 'MGT2021', 'CSE2021'):
+                        sem = 4
 
                     if code in courses_by_code:
                         old_rec = courses_by_code[code]

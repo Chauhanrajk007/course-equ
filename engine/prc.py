@@ -20,8 +20,10 @@ from functools import lru_cache
 
 DATA_PATH = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))),
                          'data', 'prc_db.json')
+ELECTIVES_PATH = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))),
+                              'data', 'electives.json')
 
-FAILING_GRADES = {'F', 'NP', 'FAIL', 'ABS', 'ABSENT', 'W', 'WITHHELD', 'I', 'INCOMPLETE'}
+FAILING_GRADES = {'F', 'NP', 'FAIL', 'ABS', 'ABSENT', 'W', 'WITHHELD', 'I', 'INCOMPLETE', 'RC'}
 
 ROLL_PROGRAM = re.compile(r'^\s*\d{4,5}\s*([A-Z]{2,4})', re.I)
 
@@ -29,6 +31,14 @@ ROLL_PROGRAM = re.compile(r'^\s*\d{4,5}\s*([A-Z]{2,4})', re.I)
 @lru_cache(maxsize=1)
 def load_db() -> dict:
     with open(DATA_PATH, encoding='utf-8') as f:
+        return json.load(f)
+
+
+@lru_cache(maxsize=1)
+def load_electives() -> dict:
+    if not os.path.isfile(ELECTIVES_PATH):
+        return {}
+    with open(ELECTIVES_PATH, encoding='utf-8') as f:
         return json.load(f)
 
 
@@ -127,10 +137,16 @@ def course(batch: str, code, prog=None) -> dict | None:
     p = resolve_program(batch, prog)
     if not p:
         return None
-    uid = _code_index(batch, p).get(norm(code))
-    if not uid:
-        return None
-    return load_db()['batches'][batch]['programs'][p]['courses'][uid]
+    nc = norm(code)
+    uid = _code_index(batch, p).get(nc)
+    if uid:
+        return load_db()['batches'][batch]['programs'][p]['courses'][uid]
+    el = load_electives().get(batch, {}).get(nc)
+    if el:
+        rec = dict(el)
+        rec['basket'] = dept_basket(nc) or rec.get('basket')
+        return rec
+    return None
 
 
 def semester_courses(batch: str, prog=None) -> dict:

@@ -218,10 +218,13 @@ class Report:
                     seen_old = o['code']
                 data.append([
                     P('', 'cellc'),
-                    P(n['code'], 'cellb'), P(n['name']),
-                    P(_sp(n['L']), 'cellc'), P(_sp(n['T']), 'cellc'),
-                    P(_sp(n['P']), 'cellc'), P(_sp(n['C']), 'cellb'),
-                    P(_sp(n['basket']), 'cellc'),
+                    P(n['code'], 'cellb') if n else P('', 'cellc'),
+                    P(n['name']) if n else P('', 'cellc'),
+                    P(_sp(n['L']), 'cellc') if n else P('', 'cellc'),
+                    P(_sp(n['T']), 'cellc') if n else P('', 'cellc'),
+                    P(_sp(n['P']), 'cellc') if n else P('', 'cellc'),
+                    P(_sp(n['C']), 'cellb') if n else P('', 'cellc'),
+                    P(_sp(n['basket']), 'cellc') if n else P('', 'cellc'),
                     P(o['code'], 'cellb') if (o and not cont) else (P('', 'cellc')
                                                                  if o else P('', 'cellc')),
                     P(o['name']) if (o and not cont) else P('', 'cellc'),
@@ -320,14 +323,25 @@ class Report:
                  P('', 'hdr')]]
         for it in items:
             o = it['old']
+            n = it.get('new')
+            new_sem = it.get('new_sem')
+            new_bk = it.get('new_basket') or o.get('basket')
+            if n:
+                n_cols = [P(n['code'], 'cellb'), P(n['name']),
+                          P(_sp(n.get('L')), 'cellc'), P(_sp(n.get('T')), 'cellc'),
+                          P(_sp(n.get('P')), 'cellc'), P(_sp(n.get('C')), 'cellb')]
+                sem_note = ('Exempted from Sem %s / %s (Completed in Sem %s)'
+                            % (_sp(new_sem), _sp(new_bk), _sp(o.get('semester'))))
+            else:
+                n_cols = [P('', 'cellc'), P('Exempted', 'cellc'),
+                          P('', 'cellc'), P('', 'cellc'), P('', 'cellc'),
+                          P('', 'cellc')]
+                sem_note = 'Semester %s / %s' % (_sp(o.get('semester')),
+                                                  _sp(o.get('basket')))
             data.append([P(o['code'], 'cellb'), P(o['name']),
                          P(_sp(o['L']), 'cellc'), P(_sp(o['T']), 'cellc'),
-                         P(_sp(o['P']), 'cellc'), P(_sp(it['credits']), 'cellb'),
-                         P('', 'cellc'), P('Exempted', 'cellc'),
-                         P('', 'cellc'), P('', 'cellc'), P('', 'cellc'),
-                         P('', 'cellc'),
-                         P('Semester %s / %s' % (_sp(o.get('semester')),
-                                                  _sp(o.get('basket'))), 'cellc')])
+                         P(_sp(o['P']), 'cellc'), P(_sp(it['credits']), 'cellb')]
+                        + n_cols + [P(sem_note, 'cellc')])
         if not items:
             data.append([P('None', 'cellc')] + [P('', 'cellc')] * 12)
         data.append([P('', 'cellc'), P('Total Number of credits exempted', 'cellb')]

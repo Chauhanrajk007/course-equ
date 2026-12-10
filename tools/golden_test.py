@@ -25,7 +25,7 @@ from _inspect_docx import docx_lines                            # noqa: E402
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 DATA = os.path.join(ROOT, 'new data to train')
 
-GRADE_RE = re.compile(r'\b(A\+|A|B\+|B|C\+|C|D|E|F|S|O|NP)\b')
+GRADE_RE = re.compile(r'\b(A\+|A|B\+|B|C\+|C|D|E|F|S|O|NP|RC)\b')
 
 
 def cells(line: str) -> list[str]:
@@ -129,8 +129,9 @@ def _roman(s: str) -> int:
 
 
 def _code(v: str) -> str:
-    return prc.norm(v) if v and re.match(r'^[A-Z]{3,4}\d{3,4}[A-Z]?$',
-                                         prc.norm(v)) else ''
+    part = (v or '').split('/')[0].strip()
+    n = prc.norm(part)
+    return n if n and re.match(r'^[A-Z]{3,4}\d{3,4}[A-Z]?$', n) else ''
 
 
 def _int(v):
@@ -224,7 +225,7 @@ def check(filename: str) -> bool:
 
 def main() -> int:
     files = [f for f in sorted(os.listdir(DATA))
-             if f.lower().endswith('.docx')]
+             if f.lower().endswith('.docx') and 'annexure' in f.lower()]
     if not files:
         print('no Annexure .docx found in %s' % DATA)
         return 1
