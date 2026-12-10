@@ -47,7 +47,7 @@ ALIAS = [
     {'design', 'thinking'},
     {'electrical', 'electronics', 'basic'},
     {'problem', 'solving', 'problem'},
-    {'data', 'structures', 'structures', 'algorithms'},
+    {'structures', 'algorithms'},
     {'object', 'oriented', 'java', 'programming'},
     {'web', 'technologies', 'web'},
     {'operating', 'systems'},
@@ -332,6 +332,31 @@ def build_mapping(old_batch: str, new_batch: str, transcript: list,
         if best_tl and best_s >= 2.8:
             emit(o, [best_tl[0], best_tl[1]], 'theory + lab pair of the new PRC', 0.9)
 
+    # ---- 1a_exact  near-identical title across sem 1..last -------------
+    # Prevents a weak same-semester match (e.g. Problem Solving using JAVA)
+    # from stealing a course whose exact title sits in another semester
+    # (e.g. Problem Solving Using C -> Problem Solving using C).
+    cand_ex = []
+    for o in passed:
+        if done(o):
+            continue
+        for nc, rec in new_courses.items():
+            if nc in used:
+                continue
+            if rec.get('basket') != o.basket and dept(o.code) != dept(rec.get('code')):
+                continue
+            if abs((rec.get('C') or 0) - o.credits) > 2:
+                continue
+            sim = name_sim(o.name, rec.get('name') or '')
+            if sim < 0.85:
+                continue
+            cand_ex.append((sim, o, nc))
+    cand_ex.sort(key=lambda x: -x[0])
+    for sim, o, nc in cand_ex:
+        if done(o) or nc in used:
+            continue
+        emit(o, [nc], 'equivalent title, equal credits', min(1.0, 0.55 + sim / 2.0))
+
     # ---- 1a  same department and semester, close title -----------------
     # The readmitted PRC keeps the subject in the same semester under the
     # same department even when it renames it outright, so a same-semester,
@@ -415,7 +440,7 @@ def build_mapping(old_batch: str, new_batch: str, transcript: list,
             if abs((rec.get('C') or 0) - o.credits) > 2:
                 continue
             r_is_lab = 'lab' in (rec.get('name') or '').lower()
-            if not o_is_lab and r_is_lab and o.credits > (rec.get('C') or 0):
+            if not o_is_lab and r_is_lab:
                 continue
             same_d = dept(o.code) == dept(rec.get('code'))
             same_b = bool(o.basket) and rec.get('basket') == o.basket
@@ -762,6 +787,15 @@ def _match_exemptions_to_future(exemptions, new_batch, program, future_start,
 
     # Pass 2: elective placeholders (PEC -> PEC, OEC -> OEC) with equal credits
     mins = prc.basket_minimums(new_batch, program)
+    def _bk_min(bk):
+        if mins.get(bk, 0) > 0:
+            return mins[bk]
+        if bk == 'PEC':
+            return mins.get('LEGACY_DISCIPLINE_ELECTIVE', 0)
+        if bk == 'OEC':
+            return mins.get('LEGACY_OPEN_ELECTIVE', 0)
+        return 0
+
     for x in exemptions:
         if x.code in matched:
             continue
@@ -772,6 +806,8 @@ def _match_exemptions_to_future(exemptions, new_batch, program, future_start,
             # Unmatched 3-credit computing course not in Sem 1..last (e.g. an
             # elective such as CSE2021 Data Mining absent from core grid)
             target_bk = 'PEC'
+        elif target_bk == 'HSMC' and x_cr == 3 and _bk_min('OEC') >= x_cr:
+            target_bk = 'OEC'
         if target_bk not in ('PEC', 'OEC'):
             continue
         for sem, uid, rec in future_pool:
@@ -782,7 +818,7 @@ def _match_exemptions_to_future(exemptions, new_batch, program, future_start,
                 claimed.add(uid)
                 break
         else:
-            if mins.get(target_bk, 0) >= x_cr:
+            if _bk_min(target_bk) >= x_cr:
                 code_ph = 'CSSXXXX' if target_bk == 'PEC' else 'XXXXXXX'
                 name_ph = ('Professional Elective' if target_bk == 'PEC'
                            else 'Open Elective')
@@ -818,7 +854,7 @@ def _match_exemptions_to_future(exemptions, new_batch, program, future_start,
                         matched[x.code] = slot
                     claimed.add(slot[1])
                     break
-                if mins.get(bk, 0) >= 3:
+                if _bk_min(bk) >= 3:
                     code_ph = 'XXXXXXX' if bk == 'OEC' else 'CSSXXXX'
                     name_ph = ('Open Elective' if bk == 'OEC'
                                else 'Professional Elective')

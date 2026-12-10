@@ -23,7 +23,7 @@ DATA_PATH = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file_
 ELECTIVES_PATH = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))),
                               'data', 'electives.json')
 
-FAILING_GRADES = {'F', 'NP', 'FAIL', 'ABS', 'ABSENT', 'W', 'WITHHELD', 'I', 'INCOMPLETE', 'RC'}
+FAILING_GRADES = {'F', 'F-', 'NP', 'FAIL', 'ABS', 'ABSENT', 'W', 'WITHHELD', 'I', 'INCOMPLETE', 'RC'}
 
 ROLL_PROGRAM = re.compile(r'^\s*\d{4,5}\s*([A-Z]{2,4})', re.I)
 
